@@ -1,0 +1,14 @@
+{
+  "name": "denius-ai-api",
+  "version": "1.0.0",
+  "description": "DENIUS AI - API dự đoán Tài/Xỉu (engine DENIUS TTOAN QUANTUM TX)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "author": "@DENIUS09",
+  "license": "ISC"
+}
