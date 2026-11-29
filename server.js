@@ -16,50 +16,80 @@ const http = require("http");
 const ADMIN = "@DENIUS09";
 
 /* ==================================================================
-   THUẬT TOÁN — DENIUS TTOAN QUANTUM TX (chép nguyên văn từ file Denius.html)
-   Input: lịch sử T/X theo thứ tự cũ -> mới.
-   Output: direction = "T" (TÀI) | "X" (XỈU) | null (CHỜ)
+   THUẬT TOÁN — DENIUS TTOAN QUANTUM OMEGA
+   ULTIMATE MULTI-PATTERN STATISTICAL ENGINE
+   Version: OMEGA-ULTIMATE
+   Runtime: Browser / Node.js
+   Dependencies: NONE
 ================================================================== */
 
 /* ===== ENGINE:BEGIN ===== */
 
-const DENIUS_TTOAN = (() => {
+const DENIUS_OMEGA = (() => {
 
-    const VERSION = "QUANTUM-1.0";
-    const MIN_HISTORY = 12;
-    const MAX_HISTORY = 10000;
-    const ALPHA = 1;
+    const CONFIG = Object.freeze({
+        VERSION: "OMEGA-ULTIMATE",
+        MAX_HISTORY: 10000,
+        MIN_HISTORY: 30,
+        MIN_MATCHES: 4,
+        MAX_ORDER: 12,
+        BACKTEST_LIMIT: 1200,
+        SMOOTHING: 1,
+        MIN_SIGNAL_EDGE: 0.08,
+        MIN_MODEL_ACCURACY: 0.50,
+        MAX_FEATURES_PER_FAMILY: 3
+    });
 
-    const OTHER = "UNKNOWN";
+    const SIDES = ["T", "X"];
 
-    // ========================================================
-    // 01. DATA NORMALIZATION
-    // ========================================================
+    const opposite = s => s === "T" ? "X" : "T";
+    const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+    const round = (v, n = 4) =>
+        Number(v.toFixed(n));
 
-    function normalize(input) {
-        let data = input;
+    const mean = arr =>
+        arr.length
+            ? arr.reduce((a, b) => a + b, 0) / arr.length
+            : 0;
 
-        if (typeof input === "string") {
-            data = input
-                .split(/[\s,;|]+/)
-                .filter(Boolean);
+    const variance = arr => {
+        if (arr.length < 2) return 0;
+        const m = mean(arr);
+        return mean(arr.map(x => (x - m) ** 2));
+    };
+
+    const entropy = arr => {
+        if (!arr.length) return 0;
+        let h = 0;
+
+        for (const s of SIDES) {
+            const p = arr.filter(x => x === s).length / arr.length;
+            if (p > 0) h -= p * Math.log2(p);
         }
 
-        if (!Array.isArray(data)) {
+        return h;
+    };
+
+    const normalize = input => {
+        if (typeof input === "string") {
+            input = input.split(/[\s,;|]+/).filter(Boolean);
+        }
+
+        if (!Array.isArray(input)) {
             throw new TypeError("History must be an array or string");
         }
 
         const result = [];
 
-        for (const item of data.slice(-MAX_HISTORY)) {
+        for (const item of input.slice(-CONFIG.MAX_HISTORY)) {
             let value = item;
 
             if (item && typeof item === "object") {
                 value =
                     item.result ??
                     item.ketqua ??
-                    item.value ??
-                    item.outcome;
+                    item.outcome ??
+                    item.value;
             }
 
             if (typeof value === "number") {
@@ -70,534 +100,481 @@ const DENIUS_TTOAN = (() => {
 
             if (typeof value !== "string") continue;
 
-            const v = value.trim().toUpperCase();
+            value = value.trim().toUpperCase();
 
-            if (["T", "TAI", "TÀI", "BIG"].includes(v)) {
+            if (["T", "TAI", "TÀI", "BIG"].includes(value)) {
                 result.push("T");
-            } else if (
-                ["X", "XIU", "XỈU", "SMALL"].includes(v)
-            ) {
+            }
+
+            if (["X", "XIU", "XỈU", "SMALL"].includes(value)) {
                 result.push("X");
             }
         }
 
         return result;
-    }
+    };
 
     // ========================================================
-    // 02. BASIC UTILITIES
+    // 01. HISTORY INTELLIGENCE
     // ========================================================
 
-    function clamp(n, min, max) {
-        return Math.max(min, Math.min(max, n));
-    }
-
-    function round(n, digits = 2) {
-        const p = 10 ** digits;
-        return Math.round(n * p) / p;
-    }
-
-    function count(arr, value) {
-        return arr.filter(x => x === value).length;
-    }
-
-    function entropy(arr) {
-        if (!arr.length) return 0;
-
-        let h = 0;
-
-        for (const v of ["T", "X"]) {
-            const p = count(arr, v) / arr.length;
-
-            if (p > 0) {
-                h -= p * Math.log2(p);
-            }
-        }
-
-        return h;
-    }
-
-    function balance(arr) {
-        if (!arr.length) return 0;
-
-        return round(
-            Math.abs(count(arr, "T") - count(arr, "X"))
-            / arr.length * 100
-        );
-    }
-
-    function majority(arr) {
-        const t = count(arr, "T");
-        const x = count(arr, "X");
-
-        if (t === x) return null;
-        return t > x ? "T" : "X";
-    }
-
-    function opposite(v) {
-        return v === "T" ? "X" : "T";
-    }
-
-    // ========================================================
-    // 03. RUN-LENGTH ENGINE
-    // ========================================================
-
-    function getRuns(history) {
+    function runsOf(data) {
         const runs = [];
 
-        for (const value of history) {
+        data.forEach((side, index) => {
             const last = runs[runs.length - 1];
 
-            if (last && last.side === value) {
+            if (last && last.side === side) {
                 last.length++;
-                last.end++;
+                last.end = index;
             } else {
                 runs.push({
-                    side: value,
+                    side,
                     length: 1,
-                    start: runs.length ? runs[runs.length - 1].end + 1 : 0,
-                    end: runs.length ? runs[runs.length - 1].end + 1 : 0
+                    start: index,
+                    end: index
                 });
             }
-        }
+        });
 
         return runs;
     }
 
-    function runAnalysis(history) {
-        const runs = getRuns(history);
-        const current = runs[runs.length - 1];
+    function streakEngine(data) {
+        const runs = runsOf(data);
+        const current = runs.at(-1);
 
-        const distribution = {};
+        const completed = runs.slice(0, -1);
 
-        for (const run of runs) {
-            distribution[run.length] =
-                (distribution[run.length] || 0) + 1;
-        }
+        const lengths = completed.map(r => r.length);
 
-        const sameSideRuns = runs.filter(
+        const sameSide = completed.filter(
             r => r.side === current?.side
         );
 
-        const historicalLengths = sameSideRuns
-            .slice(0, -1)
-            .map(r => r.length);
+        const durationGroups = {};
 
-        const average = historicalLengths.length
-            ? historicalLengths.reduce((a, b) => a + b, 0)
-              / historicalLengths.length
-            : 0;
+        for (const r of completed) {
+            const key = `${r.side}:${r.length}`;
+            durationGroups[key] =
+                (durationGroups[key] || 0) + 1;
+        }
 
-        const completed = runs.slice(0, -1);
-        const similar = completed.filter(
-            r => r.side === current?.side &&
-                 r.length === current?.length
-        );
+        const distribution = {};
 
-        const continuationRate = similar.length
-            ? similar.filter((r, i) => {
-                const next = completed[
-                    completed.indexOf(r) + 1
-                ];
-                return next && next.side === r.side;
-            }).length / similar.length
-            : null;
+        for (const r of completed) {
+            distribution[r.length] =
+                (distribution[r.length] || 0) + 1;
+        }
 
         return {
             runs,
-            current: current || null,
+            current,
+            completedRuns: completed.length,
+            averageRun: round(mean(lengths), 3),
+            medianRun: lengths.length
+                ? [...lengths].sort((a, b) => a - b)[
+                    Math.floor(lengths.length / 2)
+                ]
+                : null,
+            longestRun: Math.max(0, ...lengths),
             distribution,
-            averageHistoricalLength: round(average),
-            similarOccurrences: similar.length,
-            continuationRate: continuationRate === null
-                ? null
-                : round(continuationRate * 100)
+            sameSideHistoricalRuns: sameSide.length,
+            durationGroups
         };
     }
 
     // ========================================================
-    // 04. PATTERN REGISTRY
+    // 02. PATTERN MATCHING ENGINE
     // ========================================================
 
-    function patternAnalysis(history) {
-        const patterns = [];
-        const seen = new Set();
+    function matchContexts(data, context) {
+        const found = [];
 
-        function add(type, name, detail, signal, strength, evidence) {
-            const signature = `${type}:${signal}:${detail}`;
+        for (let i = 0; i + context.length < data.length; i++) {
+            let match = true;
 
-            if (seen.has(signature)) return;
-            seen.add(signature);
-
-            patterns.push({
-                type,
-                name,
-                detail,
-                signal,
-                strength: round(strength),
-                evidence
-            });
-        }
-
-        // A. BỆT
-        const runs = getRuns(history);
-        const current = runs[runs.length - 1];
-
-        if (current && current.length >= 2) {
-            add(
-                "STREAK",
-                "Cầu bệt",
-                `${current.side} x ${current.length}`,
-                current.side,
-                clamp(current.length * 9, 10, 80),
-                `Current streak length ${current.length}`
-            );
-        }
-
-        // B. ĐẢO 1-1
-        const last = history.slice(-12);
-
-        if (last.length >= 6) {
-            const alternating = last.every(
-                (v, i) => i === 0 || v !== last[i - 1]
-            );
-
-            if (alternating) {
-                add(
-                    "ALTERNATING",
-                    "Cầu 1-1",
-                    "Luân phiên liên tục",
-                    opposite(last[last.length - 1]),
-                    65,
-                    `${last.length} alternating outcomes`
-                );
-            }
-        }
-
-        // C. CẦU KÉP 2-2
-        function blockPattern(size, window = 16) {
-            const a = history.slice(-window);
-
-            if (a.length < size * 3) return false;
-
-            const blocks = [];
-
-            for (let i = 0; i + size <= a.length; i += size) {
-                const chunk = a.slice(i, i + size);
-
-                if (chunk.every(v => v === chunk[0])) {
-                    blocks.push(chunk[0]);
-                } else {
-                    return false;
+            for (let j = 0; j < context.length; j++) {
+                if (data[i + j] !== context[j]) {
+                    match = false;
+                    break;
                 }
             }
 
-            return blocks.length >= 3 &&
-                blocks.every(
-                    (v, i) => i === 0 || v !== blocks[i - 1]
-                );
-        }
-
-        for (const size of [2, 3, 4]) {
-            if (blockPattern(size)) {
-                const tail = history.slice(-size);
-
-                add(
-                    "BLOCK",
-                    `Cầu ${size}-${size}`,
-                    `Đổi bên theo nhóm ${size}`,
-                    opposite(tail[0]),
-                    58,
-                    "Repeated alternating block structure"
-                );
+            if (match) {
+                found.push({
+                    index: i,
+                    next: data[i + context.length]
+                });
             }
         }
 
-        // D. CẦU LẶP CHU KỲ
-        for (let period = 2; period <= 12; period++) {
-            if (history.length < period * 3) continue;
+        return found;
+    }
 
-            const tail = history.slice(-period * 3);
+    function contextModel(data, order, label) {
+        if (data.length <= order) return null;
+
+        const context = data.slice(-order);
+        const matches = matchContexts(data, context);
+
+        const t = matches.filter(x => x.next === "T").length;
+        const x = matches.filter(x => x.next === "X").length;
+        const n = t + x;
+
+        if (n < CONFIG.MIN_MATCHES) return null;
+
+        const pT = (t + CONFIG.SMOOTHING) /
+            (n + 2 * CONFIG.SMOOTHING);
+
+        return {
+            family: label,
+            order,
+            context: context.join(""),
+            samples: n,
+            T: pT,
+            X: 1 - pT,
+            empiricalT: n ? t / n : 0.5,
+            empiricalX: n ? x / n : 0.5
+        };
+    }
+
+    // ========================================================
+    // 03. 10 PATTERN FAMILIES
+    // ========================================================
+
+    function buildPatternModels(data) {
+        const models = [];
+
+        // FAMILY 1: BASIC RUNS
+        const runs = runsOf(data);
+        const current = runs.at(-1);
+
+        if (current) {
+            for (let length = 1; length <= 12; length++) {
+                const model = contextModel(
+                    data,
+                    length,
+                    "RUN_CONTEXT"
+                );
+
+                if (model) {
+                    model.detail = `Run context ${length}`;
+                    models.push(model);
+                }
+            }
+        }
+
+        // FAMILY 2: ALTERNATING
+        for (let order = 2; order <= 10; order++) {
+            const model = contextModel(
+                data,
+                order,
+                "ALTERNATING_AND_MOTIF"
+            );
+
+            if (model) {
+                model.detail = `Motif ${model.context}`;
+                models.push(model);
+            }
+        }
+
+        // FAMILY 3: DOUBLE / TRIPLE / QUADRUPLE BLOCKS
+        for (const size of [2, 3, 4, 5, 6]) {
+            if (data.length < size * 3) continue;
+
+            const tail = data.slice(-size * 3);
+            const blocks = [];
+
+            for (let i = 0; i < tail.length; i += size) {
+                const part = tail.slice(i, i + size);
+
+                if (part.every(v => v === part[0])) {
+                    blocks.push(part[0]);
+                } else {
+                    blocks.length = 0;
+                    break;
+                }
+            }
+
+            if (
+                blocks.length >= 3 &&
+                blocks.every((v, i) =>
+                    i === 0 || v !== blocks[i - 1]
+                )
+            ) {
+                const model = contextModel(
+                    data,
+                    size * 3,
+                    "BLOCK_PATTERN"
+                );
+
+                if (model) {
+                    model.detail = `Block ${size}-${size}`;
+                    models.push(model);
+                }
+            }
+        }
+
+        // FAMILY 4: PERIODICITY
+        for (let period = 2; period <= 20; period++) {
+            if (data.length < period * 3) continue;
+
             let matches = 0;
             let total = 0;
 
-            for (let i = period; i < tail.length; i++) {
+            for (let i = data.length - period * 3; i < data.length; i++) {
+                if (i < period) continue;
                 total++;
-                if (tail[i] === tail[i - period]) matches++;
-            }
 
-            const rate = matches / total;
-
-            if (rate >= 0.85) {
-                add(
-                    "PERIODIC",
-                    "Cầu chu kỳ",
-                    `Chu kỳ ${period}`,
-                    tail[tail.length - period],
-                    rate * 75,
-                    `Period match ${(rate * 100).toFixed(1)}%`
-                );
-            }
-        }
-
-        // E. CẦU PHỨC HỢP / N-GRAM
-        for (let size = 2; size <= 8; size++) {
-            if (history.length < size + 5) continue;
-
-            const key = history.slice(-size).join("");
-            let t = 0;
-            let x = 0;
-            let occurrences = 0;
-
-            for (let i = 0; i + size < history.length; i++) {
-                const part = history.slice(i, i + size).join("");
-
-                if (part === key) {
-                    const next = history[i + size];
-
-                    if (next === "T") t++;
-                    else x++;
-
-                    occurrences++;
+                if (data[i] === data[i - period]) {
+                    matches++;
                 }
             }
 
-            if (occurrences >= 3) {
-                const next = t > x ? "T" : "X";
-                const rate = Math.max(t, x) / occurrences;
+            const rate = total ? matches / total : 0;
 
-                add(
-                    "NGRAM",
-                    `Mẫu lịch sử ${size}`,
-                    key,
-                    next,
-                    rate * Math.min(75, occurrences * 10),
-                    `${occurrences} occurrences; T=${t}, X=${x}`
+            if (rate >= 0.75) {
+                const model = contextModel(
+                    data,
+                    period,
+                    "PERIODIC_PATTERN"
                 );
-            }
-        }
 
-        // F. CẦU ĐỘ DÀI BỆT
-        const lengths = runs.slice(0, -1).map(r => r.length);
-
-        if (lengths.length >= 5) {
-            const lastLengths = lengths.slice(-8);
-            const avg = lastLengths.reduce((a, b) => a + b, 0)
-                / lastLengths.length;
-
-            const currentLength = current?.length || 0;
-
-            add(
-                "RUN_LENGTH",
-                "Phân tích độ dài bệt",
-                `Hiện tại ${currentLength}; trung bình ${round(avg)}`,
-                current?.side || null,
-                clamp(30 + Math.abs(currentLength - avg) * 8, 10, 65),
-                "Historical run-length comparison"
-            );
-        }
-
-        // G. CẦU BIẾN ĐỘNG
-        if (history.length >= 20) {
-            const short = history.slice(-10);
-            const long = history.slice(-30, -10);
-
-            const diff = entropy(short) - entropy(long);
-
-            if (Math.abs(diff) >= 0.25) {
-                add(
-                    "VOLATILITY",
-                    "Cầu biến động",
-                    diff > 0 ? "Độ hỗn loạn tăng" : "Độ hỗn loạn giảm",
-                    null,
-                    clamp(Math.abs(diff) * 70, 10, 60),
-                    `Entropy difference ${round(diff)}`
-                );
-            }
-        }
-
-        return patterns.sort(
-            (a, b) => b.strength - a.strength
-        );
-    }
-
-    // ========================================================
-    // 05. TRANSITION MATRIX
-    // ========================================================
-
-    function transitionAnalysis(history) {
-        const matrix = {
-            T: { T: 0, X: 0 },
-            X: { T: 0, X: 0 }
-        };
-
-        for (let i = 1; i < history.length; i++) {
-            matrix[history[i - 1]][history[i]]++;
-        }
-
-        function probability(row, next) {
-            const total = row.T + row.X;
-
-            return (row[next] + ALPHA) /
-                (total + 2 * ALPHA);
-        }
-
-        const last = history[history.length - 1];
-
-        if (!last) return null;
-
-        const row = matrix[last];
-
-        return {
-            matrix,
-            currentSide: last,
-            next: {
-                T: round(probability(row, "T") * 100),
-                X: round(probability(row, "X") * 100)
-            },
-            samples: row.T + row.X
-        };
-    }
-
-    // ========================================================
-    // 06. VARIABLE ORDER MARKOV ANALYSIS
-    // ========================================================
-
-    function markovAnalysis(history) {
-        const models = [];
-
-        for (let order = 1; order <= 8; order++) {
-            if (history.length <= order + 4) continue;
-
-            const context = history.slice(-order).join("");
-            let t = 0;
-            let x = 0;
-
-            for (let i = 0; i + order < history.length; i++) {
-                if (
-                    history.slice(i, i + order).join("") === context
-                ) {
-                    if (history[i + order] === "T") t++;
-                    else x++;
+                if (model) {
+                    model.detail = `Period ${period}`;
+                    model.periodMatch = rate;
+                    models.push(model);
                 }
             }
+        }
 
-            const total = t + x;
-
-            models.push({
+        // FAMILY 5: VARIABLE ORDER MARKOV
+        for (let order = 1; order <= CONFIG.MAX_ORDER; order++) {
+            const model = contextModel(
+                data,
                 order,
-                context,
-                samples: total,
-                T: round((t + 1) / (total + 2) * 100),
-                X: round((x + 1) / (total + 2) * 100)
-            });
+                "MARKOV"
+            );
+
+            if (model) models.push(model);
         }
 
-        const valid = models.filter(m => m.samples >= 3);
+        // FAMILY 6: TRANSITION AND SECOND ORDER
+        for (let order = 1; order <= 3; order++) {
+            const model = contextModel(
+                data,
+                order,
+                "TRANSITION"
+            );
 
-        return {
-            models,
-            best: valid.sort(
-                (a, b) => b.samples - a.samples
-            )[0] || null
-        };
+            if (model) models.push(model);
+        }
+
+        // FAMILY 7: REPEATING MOTIFS
+        for (let size = 3; size <= 16; size++) {
+            const model = contextModel(
+                data,
+                size,
+                "REPEATING_MOTIF"
+            );
+
+            if (model) {
+                model.detail = `Repeating motif ${size}`;
+                models.push(model);
+            }
+        }
+
+        // FAMILY 8: RECENT HISTORY CONTEXTS
+        for (const size of [5, 8, 10, 15, 20, 30]) {
+            if (data.length < size + CONFIG.MIN_MATCHES) continue;
+
+            const model = contextModel(
+                data,
+                size,
+                "RECENT_CONTEXT"
+            );
+
+            if (model) models.push(model);
+        }
+
+        // FAMILY 9: RUN-LENGTH CONTEXT
+        if (runs.length >= 5) {
+            const currentRun = runs.at(-1);
+            const completed = runs.slice(0, -1);
+
+            for (let size = 1; size <= 8; size++) {
+                const previous = completed.slice(-size);
+
+                if (previous.length !== size) continue;
+
+                const encoded = previous
+                    .map(r => r.side.repeat(Math.min(r.length, 8)))
+                    .join("");
+
+                const model = contextModel(
+                    data,
+                    Math.min(encoded.length, 12),
+                    "RUN_LENGTH_SEQUENCE"
+                );
+
+                if (model) models.push(model);
+            }
+        }
+
+        // FAMILY 10: MULTI-SCALE TRANSITION
+        for (const window of [10, 20, 30, 50, 100]) {
+            if (data.length < window + 1) continue;
+
+            const part = data.slice(-window - 1);
+            const model = contextModel(
+                part,
+                Math.min(8, window - 1),
+                "MULTISCALE_TRANSITION"
+            );
+
+            if (model) {
+                model.detail = `Window ${window}`;
+                models.push(model);
+            }
+        }
+
+        return models;
     }
 
     // ========================================================
-    // 07. WINDOW MULTI-SCALE
+    // 04. MULTI-WINDOW STATISTICS
     // ========================================================
 
-    function windowAnalysis(history) {
-        const sizes = [5, 8, 10, 15, 20, 30, 50, 100];
-
-        return sizes
-            .filter(n => history.length >= n)
+    function multiWindow(data) {
+        return [5, 8, 10, 15, 20, 30, 50, 80, 100, 150, 200]
+            .filter(n => data.length >= n)
             .map(n => {
-                const part = history.slice(-n);
-                const t = count(part, "T");
-                const x = count(part, "X");
+                const part = data.slice(-n);
+                const t = part.filter(x => x === "T").length;
+                const x = n - t;
 
                 return {
                     window: n,
                     T: t,
                     X: x,
-                    TPercent: round(t / n * 100),
-                    XPercent: round(x / n * 100),
-                    entropy: round(entropy(part), 3),
-                    imbalance: balance(part)
+                    TPercent: round(t / n * 100, 2),
+                    XPercent: round(x / n * 100, 2),
+                    entropy: round(entropy(part), 4),
+                    balance: round(Math.abs(t - x) / n * 100, 2)
                 };
             });
     }
 
     // ========================================================
-    // 08. CHANGE POINT DETECTION
+    // 05. CHANGE POINT DETECTION
     // ========================================================
 
-    function regimeAnalysis(history) {
-        if (history.length < 20) {
+    function changePoint(data) {
+        const results = [];
+
+        if (data.length < 20) {
             return {
-                regime: "INSUFFICIENT_DATA",
-                changes: []
+                state: "INSUFFICIENT_DATA",
+                points: []
             };
         }
 
-        const changes = [];
-        const window = 8;
+        const sizes = [5, 8, 10, 15, 20];
 
-        for (
-            let i = window;
-            i <= history.length - window;
-            i++
-        ) {
-            const before = history.slice(i - window, i);
-            const after = history.slice(i, i + window);
+        for (const size of sizes) {
+            if (data.length < size * 2) continue;
 
-            const difference = Math.abs(
-                count(before, "T") / window -
-                count(after, "T") / window
-            );
+            const before = data.slice(-size * 2, -size);
+            const after = data.slice(-size);
 
-            const entropyDifference = Math.abs(
+            const p1 = before.filter(x => x === "T").length / size;
+            const p2 = after.filter(x => x === "T").length / size;
+
+            const shift = Math.abs(p1 - p2);
+            const entropyShift = Math.abs(
                 entropy(before) - entropy(after)
             );
 
-            if (
-                difference >= 0.5 ||
-                entropyDifference >= 0.6
-            ) {
-                changes.push({
-                    index: i,
-                    probabilityShift: round(difference * 100),
-                    entropyShift: round(entropyDifference, 3)
-                });
-            }
+            results.push({
+                window: size,
+                probabilityShift: round(shift * 100, 2),
+                entropyShift: round(entropyShift, 4),
+                detected: shift >= 0.4 || entropyShift >= 0.5
+            });
         }
 
-        const recent = changes.filter(
-            c => c.index >= history.length - 20
-        );
+        const detected = results.filter(x => x.detected);
 
         return {
-            regime: recent.length >= 2
-                ? "UNSTABLE"
+            state: detected.length >= 2
+                ? "REGIME_CHANGE_POSSIBLE"
                 : "NO_STRONG_CHANGE_DETECTED",
-            changes: changes.slice(-10)
+            points: results
         };
     }
 
     // ========================================================
-    // 09. BAYESIAN PROBABILITY
+    // 06. DISTRIBUTION AND SERIAL ANALYSIS
     // ========================================================
 
-    function bayesianAnalysis(history) {
+    function distributionAnalysis(data) {
         const windows = [10, 20, 40, 80]
-            .filter(n => history.length >= n);
+            .filter(n => data.length >= n);
+
+        const results = windows.map(n => {
+            const part = data.slice(-n);
+            const pT = part.filter(x => x === "T").length / n;
+
+            return {
+                window: n,
+                pT: round(pT, 4),
+                pX: round(1 - pT, 4),
+                entropy: round(entropy(part), 4)
+            };
+        });
+
+        const serial = {};
+
+        for (let lag = 1; lag <= 12; lag++) {
+            if (data.length <= lag + 3) continue;
+
+            let same = 0;
+            let total = 0;
+
+            for (let i = lag; i < data.length; i++) {
+                total++;
+                if (data[i] === data[i - lag]) same++;
+            }
+
+            serial[lag] = {
+                lag,
+                sameRate: round(same / total, 4),
+                reverseRate: round(1 - same / total, 4)
+            };
+        }
+
+        return { windows: results, serial };
+    }
+
+    // ========================================================
+    // 07. BAYESIAN SMOOTHING
+    // ========================================================
+
+    function bayesian(data) {
+        if (!data.length) return null;
+
+        const windows = [10, 20, 40, 80, 150, 300]
+            .filter(n => data.length >= n);
+
+        if (!windows.length) {
+            windows.push(data.length);
+        }
 
         const models = windows.map(n => {
-            const part = history.slice(-n);
-
-            const t = count(part, "T");
-            const x = count(part, "X");
+            const part = data.slice(-n);
+            const t = part.filter(x => x === "T").length;
+            const x = n - t;
 
             return {
                 window: n,
@@ -607,262 +584,546 @@ const DENIUS_TTOAN = (() => {
             };
         });
 
-        if (!models.length) {
-            return null;
-        }
-
-        const weighted = models.reduce(
-            (acc, m) => {
-                const w = Math.sqrt(m.samples);
-                acc.T += m.T * w;
-                acc.X += m.X * w;
-                acc.weight += w;
-                return acc;
-            },
-            { T: 0, X: 0, weight: 0 }
+        const weightSum = models.reduce(
+            (s, m) => s + Math.sqrt(m.samples), 0
         );
 
+        const pT = models.reduce(
+            (s, m) => s + m.T * Math.sqrt(m.samples), 0
+        ) / weightSum;
+
         return {
-            T: round(weighted.T / weighted.weight * 100),
-            X: round(weighted.X / weighted.weight * 100),
+            T: round(pT, 5),
+            X: round(1 - pT, 5),
             models
         };
     }
 
     // ========================================================
-    // 10. SIGNAL CONSENSUS
+    // 08. MODEL FAMILY CONSENSUS
     // ========================================================
 
-    function signalAnalysis(history, patterns, markov, bayes) {
-        const evidence = {
-            T: [],
-            X: []
-        };
+    function consensus(models) {
+        const families = {};
 
-        if (markov.best) {
-            evidence.T.push({
-                source: "MARKOV",
-                value: markov.best.T,
-                weight: 1
+        for (const model of models) {
+            const family = model.family;
+
+            if (!families[family]) families[family] = [];
+
+            families[family].push(model);
+        }
+
+        const familyResults = [];
+
+        for (const [name, items] of Object.entries(families)) {
+            const selected = [...items]
+                .sort((a, b) => b.samples - a.samples)
+                .slice(0, CONFIG.MAX_FEATURES_PER_FAMILY);
+
+            let t = 0;
+            let x = 0;
+            let totalWeight = 0;
+
+            for (const model of selected) {
+                const reliability = Math.min(
+                    1,
+                    model.samples / 12
+                );
+
+                const weight = reliability *
+                    Math.log2(model.samples + 2);
+
+                t += model.T * weight;
+                x += model.X * weight;
+                totalWeight += weight;
+            }
+
+            if (!totalWeight) continue;
+
+            familyResults.push({
+                family: name,
+                T: round(t / totalWeight, 5),
+                X: round(x / totalWeight, 5),
+                models: selected.length,
+                samples: selected.reduce(
+                    (s, m) => s + m.samples, 0
+                )
             });
-
-            evidence.X.push({
-                source: "MARKOV",
-                value: markov.best.X,
-                weight: 1
-            });
         }
 
-        if (bayes) {
-            evidence.T.push({
-                source: "BAYES",
-                value: bayes.T,
-                weight: 1.2
-            });
-
-            evidence.X.push({
-                source: "BAYES",
-                value: bayes.X,
-                weight: 1.2
-            });
+        if (!familyResults.length) {
+            return {
+                T: 0.5,
+                X: 0.5,
+                families: []
+            };
         }
 
-        for (const p of patterns) {
-            if (!p.signal) continue;
-
-            const target = p.signal;
-
-            evidence[target].push({
-                source: p.type,
-                value: 50 + p.strength / 2,
-                weight: 0.35
-            });
-        }
-
-        function combine(list) {
-            if (!list.length) return 50;
-
-            const total = list.reduce(
-                (s, x) => s + x.value * x.weight, 0
-            );
-
-            const weights = list.reduce(
-                (s, x) => s + x.weight, 0
-            );
-
-            return round(total / weights);
-        }
-
-        const tScore = combine(evidence.T);
-        const xScore = combine(evidence.X);
-
-        const difference = Math.abs(tScore - xScore);
-
-        const direction = difference < 8
-            ? null
-            : tScore > xScore ? "T" : "X";
-
-        const support = direction
-            ? evidence[direction].length
-            : 0;
-
-        const disagreement = direction
-            ? evidence[opposite(direction)].length
-            : 0;
-
-        let decision = "WAIT";
-
-        if (
-            history.length >= MIN_HISTORY &&
-            direction &&
-            difference >= 15 &&
-            support >= 2 &&
-            disagreement === 0
-        ) {
-            decision = "WATCH_SIGNAL";
-        }
-
-        if (
-            history.length >= 40 &&
-            direction &&
-            difference >= 25 &&
-            support >= 3 &&
-            disagreement === 0
-        ) {
-            decision = "STRONGER_SIGNAL";
-        }
+        // Equal family weighting prevents one family
+        // from dominating because it has many configurations.
 
         return {
-            scores: {
-                T: tScore,
-                X: xScore
-            },
-            direction,
-            difference: round(difference),
-            supportingModels: support,
-            conflictingModels: disagreement,
-            decision,
-            evidence
+            T: round(mean(familyResults.map(f => f.T)), 5),
+            X: round(mean(familyResults.map(f => f.X)), 5),
+            families: familyResults
         };
     }
 
     // ========================================================
-    // 11. RISK MANAGEMENT
+    // 09. WALK-FORWARD BACKTEST
     // ========================================================
 
-    function riskAnalysis(history, signal, regime) {
-        const h = entropy(history.slice(-20));
-        const conflict = signal.conflictingModels;
-        const difference = signal.difference;
+    function backtest(data) {
+        const start = Math.max(
+            CONFIG.MIN_HISTORY,
+            data.length - CONFIG.BACKTEST_LIMIT
+        );
+
+        const records = [];
+        let correct = 0;
+        let total = 0;
+        let logLoss = 0;
+        let brier = 0;
+
+        for (let i = start; i < data.length; i++) {
+            const train = data.slice(0, i);
+            const actual = data[i];
+
+            const models = buildPatternModels(train);
+            const result = consensus(models);
+            const pT = clamp(result.T, 0.001, 0.999);
+            const pActual = actual === "T" ? pT : 1 - pT;
+
+            const predicted = pT >= 0.5 ? "T" : "X";
+
+            if (predicted === actual) correct++;
+
+            total++;
+            logLoss -= Math.log(pActual);
+
+            const actualT = actual === "T" ? 1 : 0;
+            brier += (pT - actualT) ** 2;
+
+            records.push({
+                index: i,
+                predicted,
+                actual,
+                correct: predicted === actual,
+                probabilityT: round(pT, 4)
+            });
+        }
+
+        return {
+            method: "STRICT_WALK_FORWARD",
+            predictions: total,
+            accuracy: total
+                ? round(correct / total * 100, 2)
+                : null,
+            averageLogLoss: total
+                ? round(logLoss / total, 5)
+                : null,
+            brierScore: total
+                ? round(brier / total, 5)
+                : null,
+            records: records.slice(-30)
+        };
+    }
+
+    // ========================================================
+    // 10. CALIBRATION AND MODEL RELIABILITY
+    // ========================================================
+
+    function reliability(bt) {
+        if (!bt || !bt.predictions) {
+            return {
+                status: "NOT_ENOUGH_VALIDATION",
+                score: null
+            };
+        }
+
+        const baseline = 0.5;
+        const accuracy = bt.accuracy / 100;
+
+        const improvement = accuracy - baseline;
+
+        let status = "UNVERIFIED";
+
+        if (bt.predictions >= 100) {
+            if (
+                improvement > 0.04 &&
+                bt.brierScore < 0.24
+            ) {
+                status = "POSITIVE_HISTORICAL_EVIDENCE";
+            } else if (improvement < -0.03) {
+                status = "UNDERPERFORMING";
+            } else {
+                status = "NO_CLEAR_ADVANTAGE";
+            }
+        }
+
+        return {
+            status,
+            score: round(accuracy * 100, 2),
+            baseline: 50,
+            predictions: bt.predictions,
+            logLoss: bt.averageLogLoss,
+            brierScore: bt.brierScore
+        };
+    }
+
+    // ========================================================
+    // 11. SIGNAL CONFLICT ANALYSIS
+    // ========================================================
+
+    function signalEngine(ensemble, bayes, reliabilityData, change) {
+        const t = ensemble.T * 0.65 + bayes.T * 0.35;
+        const x = ensemble.X * 0.65 + bayes.X * 0.35;
+
+        const edge = Math.abs(t - x);
+        const direction = t === x ? null : t > x ? "T" : "X";
+
+        const familySignals = ensemble.families.map(f => ({
+            family: f.family,
+            side: f.T > f.X ? "T" : f.X > f.T ? "X" : null,
+            edge: round(Math.abs(f.T - f.X), 4)
+        }));
+
+        const supporting = familySignals.filter(
+            f => f.side === direction
+        ).length;
+
+        const conflicting = familySignals.filter(
+            f => f.side && f.side !== direction
+        ).length;
+
+        const totalFamilies = familySignals.length;
+
+        const agreement = totalFamilies
+            ? supporting / totalFamilies
+            : 0;
+
+        let status = "WAIT";
+
+        if (
+            direction &&
+            edge >= CONFIG.MIN_SIGNAL_EDGE &&
+            agreement >= 0.65 &&
+            conflicting <= 1 &&
+            reliabilityData.status === "POSITIVE_HISTORICAL_EVIDENCE" &&
+            change.state !== "REGIME_CHANGE_POSSIBLE"
+        ) {
+            status = "EVIDENCE_SUPPORTED";
+        } else if (
+            direction &&
+            edge >= 0.04 &&
+            agreement >= 0.5
+        ) {
+            status = "WEAK_SIGNAL";
+        }
+
+        return {
+            direction,
+            probability: {
+                T: round(t * 100, 2),
+                X: round(x * 100, 2)
+            },
+            edge: round(edge * 100, 2),
+            familyAgreement: round(agreement * 100, 2),
+            supportingFamilies: supporting,
+            conflictingFamilies: conflicting,
+            familySignals,
+            status
+        };
+    }
+
+    // ========================================================
+    // 12. RISK AND ACTION ENGINE
+    // ========================================================
+
+    function riskEngine(data, signal, change, windows) {
+        const recent = data.slice(-20);
+        const h = entropy(recent);
+
+        const disagreement = signal.conflictingFamilies;
+        const edge = signal.edge;
 
         let risk = 50;
 
         risk += h * 15;
-        risk += conflict * 8;
-        risk -= difference * 0.35;
+        risk += disagreement * 5;
+        risk -= edge * 0.25;
 
-        if (regime.regime === "UNSTABLE") {
+        if (change.state === "REGIME_CHANGE_POSSIBLE") {
             risk += 15;
         }
 
-        if (history.length < 20) {
-            risk += 20;
+        if (data.length < 50) {
+            risk += 10;
+        }
+
+        const short = windows.find(x => x.window === 10);
+        const long = windows.find(x => x.window === 50);
+
+        if (
+            short &&
+            long &&
+            Math.abs(short.TPercent - long.TPercent) >= 30
+        ) {
+            risk += 10;
         }
 
         risk = clamp(risk, 0, 100);
 
         let level = "MEDIUM";
 
-        if (risk >= 75) level = "VERY_HIGH";
-        else if (risk >= 60) level = "HIGH";
+        if (risk >= 80) level = "CRITICAL";
+        else if (risk >= 65) level = "HIGH";
         else if (risk < 35) level = "LOW";
 
+        let action = "OBSERVE";
+
+        if (risk >= 65) {
+            action = "DO_NOT_ACT";
+        } else if (
+            signal.status === "EVIDENCE_SUPPORTED" &&
+            risk < 50
+        ) {
+            action = "SIGNAL_FOR_RESEARCH_ONLY";
+        } else if (signal.status === "WEAK_SIGNAL") {
+            action = "WAIT_FOR_CONFIRMATION";
+        }
+
         return {
-            score: round(risk),
+            score: round(risk, 2),
             level,
-            action: risk >= 60
-                ? "WAIT_OR_OBSERVE"
-                : "CONTINUE_ANALYSIS"
+            action,
+            entropy: round(h, 4)
         };
     }
 
     // ========================================================
-    // 12. MASTER ENGINE
+    // 13. DEEP HISTORY DIAGNOSTICS
     // ========================================================
 
-    function analyze(input) {
-        const history = normalize(input);
+    function deepDiagnostics(data, streak) {
+        const runs = streak.runs;
 
-        if (!history.length) {
-            throw new Error("No valid T/X outcomes");
+        const runTransitions = {};
+
+        for (let i = 0; i < runs.length - 1; i++) {
+            const current = runs[i];
+            const next = runs[i + 1];
+
+            const key = `${current.length}`;
+
+            if (!runTransitions[key]) {
+                runTransitions[key] = {
+                    count: 0,
+                    nextLengthTotal: 0,
+                    sameSide: 0
+                };
+            }
+
+            runTransitions[key].count++;
+            runTransitions[key].nextLengthTotal += next.length;
+
+            if (current.side === next.side) {
+                runTransitions[key].sameSide++;
+            }
         }
 
-        const runs = runAnalysis(history);
-        const patterns = patternAnalysis(history);
-        const transitions = transitionAnalysis(history);
-        const markov = markovAnalysis(history);
-        const windows = windowAnalysis(history);
-        const regime = regimeAnalysis(history);
-        const bayes = bayesianAnalysis(history);
+        for (const item of Object.values(runTransitions)) {
+            item.averageNextLength = round(
+                item.nextLengthTotal / item.count, 3
+            );
 
-        const signal = signalAnalysis(
-            history,
-            patterns,
-            markov,
-            bayes
-        );
+            item.sameSideRate = round(
+                item.sameSide / item.count * 100, 2
+            );
+        }
 
-        const risk = riskAnalysis(
-            history,
-            signal,
-            regime
-        );
+        const transitions = {
+            TT: 0,
+            TX: 0,
+            XT: 0,
+            XX: 0
+        };
 
-        const current = history[history.length - 1];
+        for (let i = 1; i < data.length; i++) {
+            transitions[data[i - 1] + data[i]]++;
+        }
+
+        const totalTransitions = data.length - 1;
 
         return {
-            engine: "DENIUS TTOAN QUANTUM TX",
-            version: VERSION,
-            timestamp: new Date().toISOString(),
+            runTransitions,
+            pairTransitions: transitions,
+            totalTransitions,
+            longestRun: streak.longestRun,
+            runCount: streak.completedRuns
+        };
+    }
+
+    // ========================================================
+    // 14. MASTER ANALYSIS
+    // ========================================================
+
+    function analyze(input, options = {}) {
+        const data = normalize(input);
+
+        if (data.length < 2) {
+            throw new Error("At least 2 valid outcomes required");
+        }
+
+        const streak = streakEngine(data);
+        const patterns = buildPatternModels(data);
+        const windows = multiWindow(data);
+        const change = changePoint(data);
+        const distribution = distributionAnalysis(data);
+        const bayes = bayesian(data);
+
+        const ensemble = consensus(patterns);
+
+        const bt = options.backtest === false
+            ? null
+            : backtest(data);
+
+        const reliabilityData = reliability(bt);
+
+        const signal = signalEngine(
+            ensemble,
+            bayes,
+            reliabilityData,
+            change
+        );
+
+        const risk = riskEngine(
+            data,
+            signal,
+            change,
+            windows
+        );
+
+        const diagnostics = deepDiagnostics(data, streak);
+
+        return {
+            engine: "DENIUS TTOAN QUANTUM OMEGA",
+            version: CONFIG.VERSION,
+            generatedAt: new Date().toISOString(),
 
             dataset: {
-                total: history.length,
-                T: count(history, "T"),
-                X: count(history, "X"),
-                lastResult: current,
-                history
+                total: data.length,
+                tai: data.filter(x => x === "T").length,
+                xiu: data.filter(x => x === "X").length,
+                last: data.at(-1),
+                currentSessionIndex: data.length
             },
 
-            intelligence: {
-                runAnalysis: runs,
-                patternAnalysis: patterns,
-                transitionAnalysis: transitions,
-                markovAnalysis: markov,
+            brain: {
+                streak,
+                patterns: {
+                    totalModels: patterns.length,
+                    families: [
+                        ...new Set(patterns.map(x => x.family))
+                    ],
+                    models: patterns
+                },
                 multiWindow: windows,
-                regimeAnalysis: regime,
-                bayesianAnalysis: bayes
+                changePoint: change,
+                distribution,
+                bayesian: bayes,
+                ensemble,
+                diagnostics
+            },
+
+            validation: {
+                walkForward: bt,
+                reliability: reliabilityData
             },
 
             decision: {
                 signal,
                 risk,
-                recommendation:
-                    signal.decision === "STRONGER_SIGNAL"
-                        && risk.score < 60
-                        ? "THEORETICAL_SIGNAL_ONLY"
-                        : "WAIT_FOR_MORE_EVIDENCE"
-            }
+                action: risk.action,
+                nextStep:
+                    risk.action === "DO_NOT_ACT"
+                        ? "WAIT_FOR_NEW_OBSERVATIONS"
+                        : signal.status === "EVIDENCE_SUPPORTED"
+                            ? "RECORD_AND_VALIDATE_SIGNAL"
+                            : "CONTINUE_OBSERVING"
+            },
+
+            limitations: [
+                "Historical patterns do not establish future outcomes.",
+                "Independent dice rounds may be statistically independent.",
+                "Backtest accuracy is not a guarantee of future accuracy.",
+                "A signal must be validated on unseen data.",
+                "No betting recommendation or guaranteed win."
+            ]
         };
     }
 
+    // ========================================================
+    // 15. INCREMENTAL SESSION MANAGER
+    // ========================================================
+
+    function createSession(initialHistory = []) {
+        let history = normalize(initialHistory);
+        let previous = null;
+
+        return Object.freeze({
+
+            push(value) {
+                const normalized = normalize([value]);
+
+                if (!normalized.length) {
+                    throw new Error("Invalid outcome");
+                }
+
+                history.push(normalized[0]);
+
+                if (history.length > CONFIG.MAX_HISTORY) {
+                    history.shift();
+                }
+
+                return this.analyze();
+            },
+
+            analyze(options = {}) {
+                previous = analyze(history, options);
+                return previous;
+            },
+
+            getHistory() {
+                return [...history];
+            },
+
+            getLastAnalysis() {
+                return previous;
+            },
+
+            reset() {
+                history = [];
+                previous = null;
+                return true;
+            }
+        });
+    }
+
+    // ========================================================
+    // PUBLIC API
+    // ========================================================
+
     return Object.freeze({
-        version: VERSION,
+        CONFIG,
         normalize,
-        analyze
+        analyze,
+        createSession,
+        runsOf
     });
 
 })();
-
 
 /* ===== ENGINE:END ===== */
 
@@ -988,13 +1249,17 @@ async function tick() {
 
         let next = null;
         try {
-            const result = DENIUS_TTOAN.analyze(GAME.history);
+            /* backtest:false để tick 2s/lần không bị chậm do walk-forward */
+            const result = DENIUS_OMEGA.analyze(GAME.history, { backtest: false });
             const sig = result.decision.signal;
             const dir = sig.direction;
+            const pct = dir
+                ? Math.round(dir === "T" ? sig.probability.T : sig.probability.X)
+                : null;
             next = {
                 session: latestId + 1,
                 pred: dir === "T" ? 1 : (dir === "X" ? 0 : null),
-                pct: dir ? Math.round(Math.max(sig.scores.T, sig.scores.X)) : null
+                pct: pct
             };
         } catch (e) {
             next = null;
